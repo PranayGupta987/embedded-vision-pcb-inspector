@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Embedded Vision — PCB Inspection Simulator</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@300;400;500;600&display=swap');
+
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#12151B;
+  --panel:rgba(22,26,34,.88);
+  --panel-border:rgba(255,255,255,.08);
+  --green:#00E676;
+  --red:#FF1744;
+  --blue:#4FC3F7;
+  --amber:#FFD740;
+  --text:#F5F5F0;
+  --text-dim:rgba(245,245,240,.5);
+  --mono:'JetBrains Mono',monospace;
+  --sans:'Inter',system-ui,sans-serif;
+}
+html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:var(--sans);color:var(--text)}
+canvas{display:block}
+
+/* ── Loading screen ── */
+#loading{position:fixed;inset:0;z-index:9999;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;transition:opacity .6s}
+#loading.hidden{opacity:0;pointer-events:none}
+#loading h1{font:600 22px/1 var(--mono);letter-spacing:.04em;color:var(--green)}
+#loading p{font:400 13px/1 var(--sans);color:var(--text-dim)}
+.ld-bar{width:220px;height:3px;background:rgba(255,255,255,.06);border-radius:2px;overflow:hidden}
+.ld-bar span{display:block;height:100%;width:0%;background:var(--green);border-radius:2px;transition:width .3s}
+
+/* ── Top bar ── */
+#topbar{position:fixed;top:0;left:0;right:0;height:46px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;background:linear-gradient(180deg,rgba(18,21,27,.95) 60%,transparent);z-index:100;pointer-events:none}
+#topbar *{pointer-events:auto}
+.top-left{display:flex;align-items:center;gap:10px}
+.top-left .logo{font:600 13px/1 var(--mono);color:var(--green);letter-spacing:.06em}
+.top-left .divider{width:1px;height:14px;background:rgba(255,255,255,.12)}
+.top-left .subtitle{font:400 11px/1 var(--sans);color:var(--text-dim)}
+.top-right{display:flex;align-items:center;gap:6px}
+.indicator{display:flex;align-items:center;gap:6px;padding:5px 11px;border-radius:4px;font:500 10px/1 var(--mono);letter-spacing:.03em;background:rgba(0,230,118,.08);border:1px solid rgba(0,230,118,.2)}
+.indicator .dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;background:var(--green);box-shadow:0 0 8px var(--green);animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+/* ── Control panel (left) ── */
+#controls{position:fixed;top:54px;left:14px;width:240px;z-index:100;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 120px);overflow-y:auto}
+#controls::-webkit-scrollbar{width:3px}
+#controls::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius:2px}
+.ctrl-panel{background:var(--panel);border:1px solid var(--panel-border);border-radius:8px;padding:12px 14px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.ctrl-panel h3{font:600 10px/1 var(--mono);color:var(--text-dim);letter-spacing:.08em;margin-bottom:10px;text-transform:uppercase}
+.ctrl-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.ctrl-row:last-child{margin-bottom:0}
+.ctrl-row label{font:400 11px/1.2 var(--sans);color:rgba(245,245,240,.75)}
+.ctrl-row .val{font:500 11px/1 var(--mono);color:var(--green);min-width:36px;text-align:right}
+
+/* Slider */
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:3px;background:rgba(255,255,255,.1);border-radius:2px;outline:none;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:var(--green);cursor:pointer}
+
+/* Toggle switch */
+.toggle{position:relative;width:34px;height:18px;flex-shrink:0;cursor:pointer}
+.toggle input{display:none}
+.toggle span{position:absolute;inset:0;background:rgba(255,255,255,.12);border-radius:9px;transition:.25s}
+.toggle input:checked+span{background:var(--green)}
+.toggle span::after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:.25s}
+.toggle input:checked+span::after{left:18px}
+
+/* Button */
+.btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 10px;border:1px solid rgba(255,255,255,.1);border-radius:5px;background:rgba(255,255,255,.03);color:var(--text);font:500 11px/1 var(--sans);cursor:pointer;transition:.2s}
+.btn:hover{border-color:var(--green);color:var(--green);background:rgba(0,230,118,.05)}
+.btn.active{border-color:var(--green);background:rgba(0,230,118,.12);color:var(--green)}
+
+/* ── Stats bar (bottom) ── */
+#statsbar{position:fixed;bottom:0;left:0;right:0;height:52px;display:flex;align-items:center;justify-content:center;gap:32px;background:linear-gradient(0deg,rgba(18,21,27,.95) 60%,transparent);z-index:100;pointer-events:none}
+.stat{display:flex;flex-direction:column;align-items:center;gap:3px;pointer-events:auto}
+.stat .stat-val{font:600 16px/1 var(--mono);letter-spacing:.02em}
+.stat .stat-label{font:400 9px/1 var(--sans);color:var(--text-dim);letter-spacing:.05em;text-transform:uppercase}
+.stat.pass .stat-val{color:var(--green)}
+.stat.fail .stat-val{color:var(--red)}
+.stat.neutral .stat-val{color:var(--blue)}
+
+/* ── Info panel (right) ── */
+#infopanel{position:fixed;top:54px;right:14px;width:220px;z-index:100;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 120px);overflow-y:auto}
+#infopanel::-webkit-scrollbar{width:3px}
+#infopanel::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius:2px}
+.defect-list{max-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+.defect-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px;background:rgba(255,23,68,.08);border:1px solid rgba(255,23,68,.2);font:400 11px/1.3 var(--sans);color:rgba(245,245,240,.85)}
+.defect-item .d-icon{width:16px;height:16px;border-radius:3px;background:rgba(255,23,68,.2);display:flex;align-items:center;justify-content:center;font:600 9px/1 var(--mono);color:var(--red);flex-shrink:0}
+.defect-item .d-type{flex:1}
+.defect-item .d-conf{font:500 10px/1 var(--mono);color:var(--amber)}
+
+/* Camera feed panels */
+.cam-feed{border-radius:6px;overflow:hidden;position:relative;background:#000;border:1px solid rgba(255,255,255,.08)}
+.cam-feed canvas{width:100%;height:110px;display:block}
+.cam-feed .cam-label{position:absolute;top:6px;left:8px;font:500 9px/1 var(--mono);color:var(--green);letter-spacing:.04em;background:rgba(0,0,0,.65);padding:2px 6px;border-radius:3px}
+.cam-feed .cam-res{position:absolute;bottom:6px;right:8px;font:400 9px/1 var(--mono);color:var(--text-dim)}
+
+/* ── Annotation labels (CSS2D) ── */
+.annotation{pointer-events:none;font:500 9px/1 var(--mono);color:var(--blue);background:rgba(18,21,27,.82);border:1px solid rgba(79,195,247,.3);padding:2px 7px;border-radius:3px;white-space:nowrap;letter-spacing:.03em;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.annotation.green{color:var(--green);border-color:rgba(0,230,118,.3)}
+.annotation.red{color:var(--red);border-color:rgba(255,23,68,.3)}
+.annotation.amber{color:var(--amber);border-color:rgba(255,215,64,.3)}
+
+@media(max-width:960px){
+  #controls{display:none;position:fixed;top:50px;left:8px;right:auto;width:calc(100vw - 16px);max-width:320px;max-height:calc(100vh - 110px);z-index:200}
+  #controls.open{display:flex}
+  #infopanel{display:none;position:fixed;top:50px;right:8px;left:auto;width:calc(100vw - 16px);max-width:320px;max-height:calc(100vh - 110px);z-index:200}
+  #infopanel.open{display:flex}
+  .mob-btn{display:inline-flex !important}
+}
+.mob-btn{display:none;align-items:center;gap:4px;padding:4px 8px;border-radius:4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:var(--text);font:500 10px/1 var(--mono);cursor:pointer}
+.mob-btn:hover{border-color:var(--green);color:var(--green)}
+</style>
+</head>
+<body>
+
+<!-- Loading -->
+<div id="loading">
+  <h1>Embedded Vision</h1>
+  <p>Initializing 3D simulation…</p>
+  <div class="ld-bar"><span id="ldprog"></span></div>
+</div>
+
+<!-- Top bar -->
+<div id="topbar">
+  <div class="top-left">
+    <span class="logo">EV-SIM</span>
+    <span class="divider"></span>
+    <span class="subtitle">PCB Inspection</span>
+  </div>
+  <div class="top-right">
+    <button class="mob-btn" id="mobCtrlBtn">CTRL</button>
+    <button class="mob-btn" id="mobInfoBtn">DATA</button>
+    <div class="indicator"><span class="dot"></span>Live</div>
+  </div>
+</div>
+
+<!-- Left controls -->
+<div id="controls">
+  <div class="ctrl-panel">
+    <h3>Conveyor</h3>
+    <div class="ctrl-row">
+      <label>Belt speed</label>
+      <span class="val" id="speedVal">1.0×</span>
+    </div>
+    <input type="range" id="speedSlider" min="0" max="3" step="0.1" value="1">
+    <div class="ctrl-row" style="margin-top:10px">
+      <label>Run belt</label>
+      <label class="toggle"><input type="checkbox" id="beltToggle" checked><span></span></label>
+    </div>
+  </div>
+  <div class="ctrl-panel">
+    <h3>Cameras & Lighting</h3>
+    <div class="ctrl-row">
+      <label>Left camera</label>
+      <label class="toggle"><input type="checkbox" id="camLToggle" checked><span></span></label>
+    </div>
+    <div class="ctrl-row">
+      <label>Right camera</label>
+      <label class="toggle"><input type="checkbox" id="camRToggle" checked><span></span></label>
+    </div>
+    <div class="ctrl-row">
+      <label>FOV cones</label>
+      <label class="toggle"><input type="checkbox" id="fovToggle" checked><span></span></label>
+    </div>
+    <div class="ctrl-row">
+      <label>LED ring lights</label>
+      <label class="toggle"><input type="checkbox" id="ledToggle" checked><span></span></label>
+    </div>
+  </div>
+  <div class="ctrl-panel">
+    <h3>HUD & Overlays</h3>
+    <div class="ctrl-row">
+      <label>Defect boxes</label>
+      <label class="toggle"><input type="checkbox" id="defectToggle" checked><span></span></label>
+    </div>
+    <div class="ctrl-row">
+      <label>Grid floor</label>
+      <label class="toggle"><input type="checkbox" id="gridToggle" checked><span></span></label>
+    </div>
+    <div class="ctrl-row">
+      <label>Wireframes</label>
+      <label class="toggle"><input type="checkbox" id="wireToggle" checked><span></span></label>
+    </div>
+    <div class="ctrl-row">
+      <label>Annotations</label>
+      <label class="toggle"><input type="checkbox" id="annotToggle" checked><span></span></label>
+    </div>
+  </div>
+  <div class="ctrl-panel">
+    <h3>Camera Viewpoint</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+      <button class="btn active" data-view="default">Perspective</button>
+      <button class="btn" data-view="top">Top-down</button>
+      <button class="btn" data-view="side">Side View</button>
+      <button class="btn" data-view="close">Close-up</button>
+    </div>
+  </div>
+</div>
+
+<!-- Right info panel -->
+<div id="infopanel">
+  <div class="ctrl-panel">
+    <h3>Current Board Status</h3>
+    <div class="ctrl-row"><label>Board ID</label><span class="val" id="boardId">PCB-0001</span></div>
+    <div class="ctrl-row"><label>Components</label><span class="val" id="compCount">—</span></div>
+    <div class="ctrl-row"><label>Inspection</label><span class="val" id="inspStatus" style="color:var(--green)">PASS</span></div>
+  </div>
+  <div class="ctrl-panel">
+    <h3>Defect Detection AI</h3>
+    <div class="defect-list" id="defectList">
+      <div style="font:400 11px/1.4 var(--sans);color:var(--text-dim);padding:8px 0;text-align:center">Waiting for inspection…</div>
+    </div>
+  </div>
+  <div class="ctrl-panel">
+    <h3>Vision Feeds</h3>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <div class="cam-feed">
+        <canvas id="camLCanvas" width="200" height="120"></canvas>
+        <span class="cam-label">CAM-L</span>
+        <span class="cam-res">640×480 @ 60FPS</span>
+      </div>
+      <div class="cam-feed">
+        <canvas id="camRCanvas" width="200" height="120"></canvas>
+        <span class="cam-label">CAM-R</span>
+        <span class="cam-res">640×480 @ 60FPS</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Stats bar -->
+<div id="statsbar">
+  <div class="stat neutral"><span class="stat-val" id="statInspected">0</span><span class="stat-label">Inspected</span></div>
+  <div class="stat pass"><span class="stat-val" id="statPass">0</span><span class="stat-label">Pass</span></div>
+  <div class="stat fail"><span class="stat-val" id="statFail">0</span><span class="stat-label">Fail</span></div>
+  <div class="stat neutral"><span class="stat-val" id="statRate">0%</span><span class="stat-label">Yield Rate</span></div>
+  <div class="stat neutral"><span class="stat-val" id="statDefects">0</span><span class="stat-label">Defects</span></div>
+  <div class="stat neutral"><span class="stat-val" id="statFPS">60</span><span class="stat-label">FPS</span></div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+const C = {
+  green: 0x00E676, red: 0xFF1744, blue: 0x4FC3F7,
+  amber: 0xFFD740, pcbGreen: 0x1B5E20, darkPcb: 0x2E7D32,
+  steel: 0x909090, darkSteel: 0x444448, aluminum: 0xC8C8C8,
+  copper: 0xB87333, gold: 0xFFD700, black: 0x151518,
+  white: 0xF5F5F0, solder: 0xCCCCCC
+};
+
+let scene, camera, renderer, cssRenderer, controls;
+let conveyorGroup, pcbBoards = [], inspectionAssembly;
+let fovConesL, fovConesR, gridFloor, wireframeObjects = [], annotationObjects = [];
+let ledLightL, ledLightR;
+
+const state = {
+  beltRunning: true, beltSpeed: 1.0,
+  camL: true, camR: true,
+  showFov: true, showLed: true,
+  showDefects: true, showGrid: true, showWire: true, showAnnot: true,
+  inspected: 0, pass: 0, fail: 0, defects: 0,
+  boardCounter: 1, time: 0, fpsSamples: [], lastFrame: 0
+};
+
+const DEFECT_TYPES = [
+  'Missing component C12', 'Misaligned IC U4', 'Solder bridge on Q2',
+  'Cold joint on R14', 'Wrong polarity D1', 'Tombstoned cap C8',
+  'Lifted pad J1-4', 'Insufficient solder on IC2', 'Shifted resistor R9'
+];
+
+const ldProg = document.getElementById('ldprog');
+function setLoading(p) { ldProg.style.width = p + '%'; }
+setLoading(10);
+
+function init() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x141720);
+  // No fog — it darkens the close scene; rely on depth cues instead
+
+  camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+  // 3/4 overhead angle: high up-front-right, looking down at assembly centre
+  camera.position.set(3.5, 5.5, 5.0);
+  camera.lookAt(0, 1.8, 0);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.6;
+  document.body.appendChild(renderer.domElement);
+
+  cssRenderer = new CSS2DRenderer();
+  cssRenderer.setSize(window.innerWidth, window.innerHeight);
+  cssRenderer.domElement.style.position = 'absolute';
+  cssRenderer.domElement.style.top = '0';
+  cssRenderer.domElement.style.pointerEvents = 'none';
+  document.body.appendChild(cssRenderer.domElement);
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.target.set(0, 1.8, 0);
+  controls.minDistance = 2;
+  controls.maxDistance = 25;
+  controls.maxPolarAngle = Math.PI * 0.48;
+
+  setLoading(25);
+  buildLights();
+  setLoading(40);
+  buildEnvironment();
+  setLoading(55);
+  buildConveyor();
+  setLoading(70);
+  buildInspectionAssembly();
+  setLoading(85);
+  buildAnnotations();
+  setLoading(95);
+  setupControls();
+
+  setTimeout(() => {
+    setLoading(100);
+    setTimeout(() => document.getElementById('loading').classList.add('hidden'), 400);
+  }, 300);
+
+  animate();
+}
+
+function buildLights() {
+  // Ambient fill
+  scene.add(new THREE.AmbientLight(0x707588, 1.3));
+
+  // Key directional light (bright industrial overhead)
+  const key = new THREE.DirectionalLight(0xFFFFFF, 2.2);
+  key.position.set(4, 14, 6);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.left = -8; key.shadow.camera.right = 8;
+  key.shadow.camera.top = 8; key.shadow.camera.bottom = -8;
+  key.shadow.camera.near = 0.5; key.shadow.camera.far = 25;
+  key.shadow.bias = -0.0005;
+  scene.add(key);
+
+  // Soft fill from opposite side
+  const fill = new THREE.DirectionalLight(0x7090C0, 0.8);
+  fill.position.set(-6, 8, -4);
+  scene.add(fill);
+
+  // Under-rail accent light
+  const under = new THREE.PointLight(0x4FC3F7, 1.0, 12);
+  under.position.set(0, 2.5, 0);
+  scene.add(under);
+
+  // LED spotlights for cameras
+  ledLightL = new THREE.SpotLight(0xFFFAEE, 3.5, 6, Math.PI / 5, 0.5, 1);
+  scene.add(ledLightL);
+  scene.add(ledLightL.target);
+
+  ledLightR = new THREE.SpotLight(0xFFFAEE, 3.5, 6, Math.PI / 5, 0.5, 1);
+  scene.add(ledLightR);
+  scene.add(ledLightR.target);
+}
+
+function buildEnvironment() {
+  const floorGeo = new THREE.PlaneGeometry(50, 50);
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x16181D, roughness: 0.85, metalness: 0.1 });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  gridFloor = new THREE.GridHelper(40, 60, 0x2E323D, 0x1E222A);
+  gridFloor.position.y = 0.005;
+  scene.add(gridFloor);
+
+  // Background factory pillars & machinery
+  const pMat = new THREE.MeshStandardMaterial({ color: 0x22252C, roughness: 0.7, metalness: 0.3 });
+  [[-7,3,-5],[7,3,-5],[-7,3,5],[7,3,5]].forEach(p => {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6, 0.4), pMat);
+    col.position.set(...p);
+    col.castShadow = true;
+    scene.add(col);
+  });
+}
+
+function buildConveyor() {
+  conveyorGroup = new THREE.Group();
+  scene.add(conveyorGroup);
+
+  const railMat = new THREE.MeshStandardMaterial({ color: C.darkSteel, roughness: 0.3, metalness: 0.8 });
+  const railGeo = new THREE.BoxGeometry(14, 0.12, 0.1);
+  const railL = new THREE.Mesh(railGeo, railMat);
+  railL.position.set(0, 0.65, -0.85);
+  railL.castShadow = true;
+  conveyorGroup.add(railL);
+  const railR = railL.clone();
+  railR.position.z = 0.85;
+  conveyorGroup.add(railR);
+
+  // Legs
+  const legGeo = new THREE.BoxGeometry(0.08, 0.65, 0.08);
+  [-6, 0, 6].forEach(x => {
+    [-0.85, 0.85].forEach(z => {
+      const leg = new THREE.Mesh(legGeo, railMat);
+      leg.position.set(x, 0.325, z);
+      leg.castShadow = true;
+      conveyorGroup.add(leg);
+    });
+  });
+
+  // Belt surface
+  const beltGeo = new THREE.PlaneGeometry(14, 1.5, 64, 1);
+  const beltCanvas = document.createElement('canvas');
+  beltCanvas.width = 512; beltCanvas.height = 128;
+  const bctx = beltCanvas.getContext('2d');
+  bctx.fillStyle = '#2A2D34';
+  bctx.fillRect(0, 0, 512, 128);
+  for (let i = 0; i < 512; i += 12) {
+    bctx.fillStyle = i % 24 === 0 ? '#383C45' : '#2F333A';
+    bctx.fillRect(i, 0, 6, 128);
+  }
+  const beltTex = new THREE.CanvasTexture(beltCanvas);
+  beltTex.wrapS = THREE.RepeatWrapping;
+  beltTex.repeat.set(4, 1);
+  const beltMat = new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.5, metalness: 0.2 });
+  const belt = new THREE.Mesh(beltGeo, beltMat);
+  belt.rotation.x = -Math.PI / 2;
+  belt.position.y = 0.64;
+  belt.receiveShadow = true;
+  conveyorGroup.add(belt);
+  conveyorGroup.userData.belt = belt;
+  conveyorGroup.userData.beltTex = beltTex;
+
+  // Rollers
+  const rollerGeo = new THREE.CylinderGeometry(0.1, 0.1, 1.5, 16);
+  const rollerMat = new THREE.MeshStandardMaterial({ color: C.aluminum, roughness: 0.2, metalness: 0.9 });
+  [-6.8, 6.8].forEach(x => {
+    const roller = new THREE.Mesh(rollerGeo, rollerMat);
+    roller.position.set(x, 0.55, 0);
+    roller.rotation.x = Math.PI / 2;
+    conveyorGroup.add(roller);
+  });
+
+  // PCBs
+  for (let i = 0; i < 5; i++) {
+    const pcb = createPCB(i);
+    pcb.position.set(-5 + i * 2.8, 0.68, 0);
+    conveyorGroup.add(pcb);
+    pcbBoards.push(pcb);
+  }
+}
+
+function createPCB(index) {
+  const group = new THREE.Group();
+
+  const boardGeo = new THREE.BoxGeometry(1.5, 0.05, 1.0);
+  const boardMat = new THREE.MeshStandardMaterial({ color: C.darkPcb, roughness: 0.4, metalness: 0.15 });
+  const board = new THREE.Mesh(boardGeo, boardMat);
+  board.castShadow = true;
+  board.receiveShadow = true;
+  group.add(board);
+
+  // Components
+  const icMat = new THREE.MeshStandardMaterial({ color: 0x1C1C20, roughness: 0.3, metalness: 0.3 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x8C5225, roughness: 0.4, metalness: 0.2 });
+  const solderMat = new THREE.MeshStandardMaterial({ color: C.solder, roughness: 0.2, metalness: 0.8 });
+
+  // ICs
+  for (let i = 0; i < 2; i++) {
+    const ic = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.035, 0.2), icMat);
+    ic.position.set(-0.3 + i * 0.6, 0.045, -0.15 + i * 0.3);
+    ic.castShadow = true;
+    group.add(ic);
+  }
+
+  // Resistors & caps
+  for (let i = 0; i < 6; i++) {
+    const comp = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.02, 0.03), i % 2 === 0 ? icMat : capMat);
+    comp.position.set(-0.5 + Math.random() * 1.0, 0.038, -0.35 + Math.random() * 0.7);
+    group.add(comp);
+  }
+
+  group.userData.hasDefect = Math.random() > 0.45;
+  group.userData.defects = [];
+  group.userData.defectMeshes = [];
+  group.userData.boardId = `PCB-${String(state.boardCounter++).padStart(4, '0')}`;
+
+  if (group.userData.hasDefect) {
+    const defType = DEFECT_TYPES[Math.floor(Math.random() * DEFECT_TYPES.length)];
+    const dx = -0.3 + Math.random() * 0.6;
+    const dz = -0.2 + Math.random() * 0.4;
+    const confidence = 82 + Math.floor(Math.random() * 17);
+
+    group.userData.defects.push({ type: defType, x: dx, z: dz, confidence });
+
+    const boxGeo = new THREE.BoxGeometry(0.15, 0.07, 0.12);
+    const edges = new THREE.EdgesGeometry(boxGeo);
+    const boxMesh = new THREE.LineSegments(
+      edges,
+      new THREE.LineBasicMaterial({ color: C.red, transparent: true, opacity: 0.95 })
+    );
+    boxMesh.position.set(dx, 0.06, dz);
+    group.add(boxMesh);
+    group.userData.defectMeshes.push(boxMesh);
+  }
+
+  return group;
+}
+
+function buildInspectionAssembly() {
+  inspectionAssembly = new THREE.Group();
+  scene.add(inspectionAssembly);
+
+  const aluMat = new THREE.MeshStandardMaterial({ color: C.aluminum, roughness: 0.2, metalness: 0.85 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: C.darkSteel, roughness: 0.3, metalness: 0.7 });
+  const clearMat = new THREE.MeshPhysicalMaterial({
+    color: 0xFFFFFF, roughness: 0.05, metalness: 0,
+    transmission: 0.9, thickness: 0.02, transparent: true, opacity: 0.3, ior: 1.5
+  });
+
+  // Support posts
+  const postGeo = new THREE.BoxGeometry(0.08, 3.0, 0.08);
+  [[-1.2, 2.1, -0.75], [-1.2, 2.1, 0.75], [1.2, 2.1, -0.75], [1.2, 2.1, 0.75]].forEach(p => {
+    const post = new THREE.Mesh(postGeo, aluMat);
+    post.position.set(...p);
+    post.castShadow = true;
+    inspectionAssembly.add(post);
+  });
+
+  // Main rail
+  const railGeo = new THREE.BoxGeometry(2.6, 0.1, 0.1);
+  const mainRail = new THREE.Mesh(railGeo, aluMat);
+  mainRail.position.set(0, 3.3, 0);
+  mainRail.castShadow = true;
+  inspectionAssembly.add(mainRail);
+
+  // Raspberry Pi 5 Enclosure
+  const encGroup = new THREE.Group();
+  encGroup.position.set(0, 3.05, 0);
+  inspectionAssembly.add(encGroup);
+
+  const enc = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 0.38), darkMat);
+  enc.castShadow = true;
+  encGroup.add(enc);
+
+  const top = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.005, 0.36), clearMat);
+  top.position.y = 0.093;
+  encGroup.add(top);
+
+  // Pi board inside
+  const pi = new THREE.Mesh(
+    new THREE.BoxGeometry(0.38, 0.015, 0.26),
+    new THREE.MeshStandardMaterial({ color: 0x105510, roughness: 0.4 })
+  );
+  pi.position.y = 0.035;
+  encGroup.add(pi);
+
+  // Logo
+  const logoGeo = new THREE.PlaneGeometry(0.07, 0.07);
+  const logoMat = new THREE.MeshBasicMaterial({ color: 0xC51A4A });
+  const logo = new THREE.Mesh(logoGeo, logoMat);
+  logo.rotation.x = -Math.PI / 2;
+  logo.position.set(0.1, 0.045, -0.05);
+  encGroup.add(logo);
+
+  // Cameras and Arms
+  const makeArm = (side) => {
+    const g = new THREE.Group();
+    const sign = side === 'left' ? -1 : 1;
+
+    // Horizontal bracket
+    const hb = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.3), aluMat);
+    hb.position.set(sign * 0.45, 3.3, 0);
+    g.add(hb);
+
+    // Vertical arm
+    const va = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.55, 0.04), aluMat);
+    va.position.set(sign * 0.45, 2.98, sign * 0.15);
+    va.castShadow = true;
+    g.add(va);
+
+    // Camera module
+    const cGroup = new THREE.Group();
+    cGroup.position.set(sign * 0.38, 2.38, sign * 0.08);
+
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.035, 0.1),
+      new THREE.MeshStandardMaterial({ color: 0x127012, roughness: 0.4 })
+    );
+    cGroup.add(body);
+
+    const lensH = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.03, 16), darkMat);
+    lensH.position.y = -0.033;
+    cGroup.add(lensH);
+
+    const lens = new THREE.Mesh(
+      new THREE.CircleGeometry(0.02, 16),
+      new THREE.MeshPhysicalMaterial({ color: 0x1A237E, roughness: 0.05, clearcoat: 1 })
+    );
+    lens.rotation.x = Math.PI / 2;
+    lens.position.y = -0.05;
+    cGroup.add(lens);
+
+    // LED Ring
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.038, 0.006, 8, 20),
+      new THREE.MeshStandardMaterial({ color: 0xFFFFFF, emissive: 0xFFFAEE, emissiveIntensity: 1.0 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -0.045;
+    cGroup.add(ring);
+
+    g.add(cGroup);
+    return g;
+  };
+
+  inspectionAssembly.add(makeArm('left'));
+  inspectionAssembly.add(makeArm('right'));
+
+  // FOV Cones
+  const fovMat = new THREE.MeshBasicMaterial({ color: C.blue, transparent: true, opacity: 0.07, side: THREE.DoubleSide });
+  const fovWireMat = new THREE.LineBasicMaterial({ color: C.blue, transparent: true, opacity: 0.35 });
+  const fovGeo = new THREE.ConeGeometry(0.55, 1.6, 4, 1, true);
+
+  fovConesL = new THREE.Group();
+  const cml = new THREE.Mesh(fovGeo, fovMat); cml.rotation.z = Math.PI; cml.position.set(-0.38, 1.5, -0.08);
+  fovConesL.add(cml);
+  const cel = new THREE.LineSegments(new THREE.EdgesGeometry(fovGeo), fovWireMat); cel.rotation.z = Math.PI; cel.position.copy(cml.position);
+  fovConesL.add(cel);
+  inspectionAssembly.add(fovConesL);
+
+  fovConesR = new THREE.Group();
+  const cmr = new THREE.Mesh(fovGeo, fovMat); cmr.rotation.z = Math.PI; cmr.position.set(0.38, 1.5, 0.08);
+  fovConesR.add(cmr);
+  const cer = new THREE.LineSegments(new THREE.EdgesGeometry(fovGeo), fovWireMat); cer.rotation.z = Math.PI; cer.position.copy(cmr.position);
+  fovConesR.add(cer);
+  inspectionAssembly.add(fovConesR);
+
+  // Spotlights setup
+  ledLightL.position.set(-0.38, 2.35, -0.08);
+  ledLightL.target.position.set(-0.38, 0.65, -0.08);
+  ledLightR.position.set(0.38, 2.35, 0.08);
+  ledLightR.target.position.set(0.38, 0.65, 0.08);
+}
+
+function buildAnnotations() {
+  const makeLabel = (text, pos, cssClass = '') => {
+    const div = document.createElement('div');
+    div.className = 'annotation ' + cssClass;
+    div.textContent = text;
+    const label = new CSS2DObject(div);
+    label.position.set(...pos);
+    scene.add(label);
+    annotationObjects.push(label);
+    return label;
+  };
+
+  makeLabel('Raspberry Pi 5 Compute', [0, 3.25, 0.22], 'green');
+  makeLabel('Camera Module L', [-0.38, 2.15, -0.3]);
+  makeLabel('Camera Module R', [0.38, 2.15, 0.3]);
+  makeLabel('Aluminum Extrusion', [0, 3.5, -0.2]);
+  makeLabel('Inspection Zone', [0, 0.85, 0.8], 'amber');
+  makeLabel('Industrial Conveyor', [3.5, 0.55, 0.6]);
+}
+
+function setupControls() {
+  const $ = id => document.getElementById(id);
+
+  $('speedSlider').addEventListener('input', e => {
+    state.beltSpeed = parseFloat(e.target.value);
+    $('speedVal').textContent = state.beltSpeed.toFixed(1) + '×';
+  });
+
+  $('beltToggle').addEventListener('change', e => { state.beltRunning = e.target.checked; });
+  $('camLToggle').addEventListener('change', e => { state.camL = e.target.checked; });
+  $('camRToggle').addEventListener('change', e => { state.camR = e.target.checked; });
+  $('fovToggle').addEventListener('change', e => {
+    state.showFov = e.target.checked;
+    fovConesL.visible = e.target.checked && state.camL;
+    fovConesR.visible = e.target.checked && state.camR;
+  });
+  $('ledToggle').addEventListener('change', e => {
+    state.showLed = e.target.checked;
+    ledLightL.visible = e.target.checked;
+    ledLightR.visible = e.target.checked;
+  });
+  $('defectToggle').addEventListener('change', e => { state.showDefects = e.target.checked; });
+  $('gridToggle').addEventListener('change', e => { gridFloor.visible = e.target.checked; });
+  $('wireToggle').addEventListener('change', e => {
+    wireframeObjects.forEach(o => o.visible = e.target.checked);
+  });
+  $('annotToggle').addEventListener('change', e => {
+    annotationObjects.forEach(o => o.visible = e.target.checked);
+  });
+
+  // Mobile drawer toggles
+  $('mobCtrlBtn').addEventListener('click', () => {
+    const ctrl = $('controls');
+    const info = $('infopanel');
+    info.classList.remove('open');
+    ctrl.classList.toggle('open');
+  });
+  $('mobInfoBtn').addEventListener('click', () => {
+    const ctrl = $('controls');
+    const info = $('infopanel');
+    ctrl.classList.remove('open');
+    info.classList.toggle('open');
+  });
+
+  document.querySelectorAll('[data-view]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-view]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const views = {
+        default: { pos: [4.5, 4.2, 6.5], target: [0, 1.2, 0] },
+        top: { pos: [0, 9, 0.01], target: [0, 0.65, 0] },
+        side: { pos: [7, 2, 0], target: [0, 1.8, 0] },
+        close: { pos: [1.0, 2.8, 1.6], target: [0, 2.0, 0] }
+      };
+      const v = views[btn.dataset.view];
+      animateCamera(v.pos, v.target);
+    });
+  });
+}
+
+function animateCamera(pos, target) {
+  const startPos = camera.position.clone();
+  const startTarget = controls.target.clone();
+  const endPos = new THREE.Vector3(...pos);
+  const endTarget = new THREE.Vector3(...target);
+  let t = 0;
+  const step = () => {
+    t += 0.04;
+    if (t >= 1) t = 1;
+    const ease = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+    camera.position.lerpVectors(startPos, endPos, ease);
+    controls.target.lerpVectors(startTarget, endTarget, ease);
+    controls.update();
+    if (t < 1) requestAnimationFrame(step);
+  };
+  step();
+}
+
+// Camera feeds setup
+const camLCanvas = document.getElementById('camLCanvas');
+const camRCanvas = document.getElementById('camRCanvas');
+const camLCtx = camLCanvas.getContext('2d');
+const camRCtx = camRCanvas.getContext('2d');
+
+let camLRT, camRRT, camLCam, camRCam;
+function setupCameraFeeds() {
+  camLRT = new THREE.WebGLRenderTarget(320, 200, { format: THREE.RGBAFormat });
+  camRRT = new THREE.WebGLRenderTarget(320, 200, { format: THREE.RGBAFormat });
+
+  camLCam = new THREE.PerspectiveCamera(55, 320 / 200, 0.1, 10);
+  camLCam.position.set(-0.38, 2.38, -0.08);
+  camLCam.lookAt(-0.38, 0.65, -0.08);
+
+  camRCam = new THREE.PerspectiveCamera(55, 320 / 200, 0.1, 10);
+  camRCam.position.set(0.38, 2.38, 0.08);
+  camRCam.lookAt(0.38, 0.65, 0.08);
+}
+
+const camPixelBuffer = new Uint8Array(320 * 200 * 4);
+let camFeedFrame = 0;
+
+function renderCameraFeeds() {
+  camFeedFrame++;
+  if (camFeedFrame % 3 !== 0) return;
+
+  if (state.camL) {
+    renderer.setRenderTarget(camLRT);
+    renderer.render(scene, camLCam);
+    renderer.readRenderTargetPixels(camLRT, 0, 0, 320, 200, camPixelBuffer);
+    const imgData = camLCtx.createImageData(320, 200);
+    for (let y = 0; y < 200; y++) {
+      const srcRow = (199 - y) * 320 * 4;
+      const dstRow = y * 320 * 4;
+      for (let x = 0; x < 320 * 4; x++) imgData.data[dstRow + x] = camPixelBuffer[srcRow + x];
+    }
+    camLCtx.putImageData(imgData, 0, 0);
+    camLCtx.fillStyle = 'rgba(0,230,118,0.04)';
+    camLCtx.fillRect(0, 0, 320, 200);
+  } else {
+    camLCtx.fillStyle = '#111'; camLCtx.fillRect(0, 0, 320, 200);
+    camLCtx.fillStyle = '#666'; camLCtx.font = '11px monospace'; camLCtx.fillText('OFFLINE', 130, 100);
+  }
+
+  if (state.camR) {
+    renderer.setRenderTarget(camRRT);
+    renderer.render(scene, camRCam);
+    renderer.readRenderTargetPixels(camRRT, 0, 0, 320, 200, camPixelBuffer);
+    const imgData = camRCtx.createImageData(320, 200);
+    for (let y = 0; y < 200; y++) {
+      const srcRow = (199 - y) * 320 * 4;
+      const dstRow = y * 320 * 4;
+      for (let x = 0; x < 320 * 4; x++) imgData.data[dstRow + x] = camPixelBuffer[srcRow + x];
+    }
+    camRCtx.putImageData(imgData, 0, 0);
+    camRCtx.fillStyle = 'rgba(0,230,118,0.04)';
+    camRCtx.fillRect(0, 0, 320, 200);
+  } else {
+    camRCtx.fillStyle = '#111'; camRCtx.fillRect(0, 0, 320, 200);
+    camRCtx.fillStyle = '#666'; camRCtx.font = '11px monospace'; camRCtx.fillText('OFFLINE', 130, 100);
+  }
+
+  renderer.setRenderTarget(null);
+}
+
+function inspectBoard(pcb) {
+  if (pcb.userData.inspected) return;
+  pcb.userData.inspected = true;
+  state.inspected++;
+
+  const $ = id => document.getElementById(id);
+  $('boardId').textContent = pcb.userData.boardId;
+  $('compCount').textContent = String(18 + Math.floor(Math.random() * 8));
+
+  if (pcb.userData.hasDefect) {
+    state.fail++;
+    state.defects += pcb.userData.defects.length;
+    $('inspStatus').textContent = 'FAIL';
+    $('inspStatus').style.color = 'var(--red)';
+
+    const list = $('defectList');
+    list.innerHTML = '';
+    pcb.userData.defects.forEach(d => {
+      const item = document.createElement('div');
+      item.className = 'defect-item';
+      item.innerHTML = `<span class="d-icon">!</span><span class="d-type">${d.type}</span><span class="d-conf">${d.confidence}%</span>`;
+      list.appendChild(item);
+    });
+  } else {
+    state.pass++;
+    $('inspStatus').textContent = 'PASS';
+    $('inspStatus').style.color = 'var(--green)';
+    $('defectList').innerHTML = '<div style="font:400 11px/1.4 var(--sans);color:var(--green);padding:6px 0;text-align:center">No defects detected</div>';
+  }
+
+  $('statInspected').textContent = state.inspected;
+  $('statPass').textContent = state.pass;
+  $('statFail').textContent = state.fail;
+  $('statRate').textContent = state.inspected > 0 ? Math.round((state.pass / state.inspected) * 100) + '%' : '0%';
+  $('statDefects').textContent = state.defects;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const now = performance.now();
+  const delta = (now - (state.lastFrame || now)) / 1000;
+  state.lastFrame = now;
+  state.time += delta;
+
+  state.fpsSamples.push(1 / Math.max(delta, 0.001));
+  if (state.fpsSamples.length > 30) state.fpsSamples.shift();
+  document.getElementById('statFPS').textContent = Math.round(state.fpsSamples.reduce((a, b) => a + b) / state.fpsSamples.length);
+
+  if (state.beltRunning && state.beltSpeed > 0) {
+    const speed = delta * state.beltSpeed * 0.8;
+    conveyorGroup.userData.beltTex.offset.x -= speed * 0.5;
+
+    pcbBoards.forEach(pcb => {
+      pcb.position.x += speed;
+
+      if (Math.abs(pcb.position.x) < 0.75) {
+        inspectBoard(pcb);
+      }
+
+      if (pcb.position.x > 8) {
+        pcb.position.x = -8;
+        pcb.userData.inspected = false;
+        pcb.userData.defectMeshes.forEach(m => pcb.remove(m));
+        pcb.userData.defectMeshes = [];
+
+        pcb.userData.hasDefect = Math.random() > 0.45;
+        pcb.userData.defects = [];
+        pcb.userData.boardId = `PCB-${String(state.boardCounter++).padStart(4, '0')}`;
+
+        if (pcb.userData.hasDefect) {
+          const defType = DEFECT_TYPES[Math.floor(Math.random() * DEFECT_TYPES.length)];
+          const dx = -0.3 + Math.random() * 0.6;
+          const dz = -0.2 + Math.random() * 0.4;
+          const confidence = 82 + Math.floor(Math.random() * 17);
+          pcb.userData.defects.push({ type: defType, x: dx, z: dz, confidence });
+
+          const boxGeo = new THREE.BoxGeometry(0.15, 0.07, 0.12);
+          const edges = new THREE.EdgesGeometry(boxGeo);
+          const boxMesh = new THREE.LineSegments(
+            edges,
+            new THREE.LineBasicMaterial({ color: C.red, transparent: true, opacity: 0.95 })
+          );
+          boxMesh.position.set(dx, 0.06, dz);
+          pcb.add(boxMesh);
+          pcb.userData.defectMeshes.push(boxMesh);
+        }
+      }
+    });
+  }
+
+  pcbBoards.forEach(pcb => {
+    pcb.userData.defectMeshes.forEach(m => { m.visible = state.showDefects; });
+  });
+
+  fovConesL.visible = state.showFov && state.camL;
+  fovConesR.visible = state.showFov && state.camR;
+
+  if (state.showLed) {
+    const pulse = 2.5 + Math.sin(state.time * 5) * 0.8;
+    ledLightL.intensity = state.camL ? pulse : 0;
+    ledLightR.intensity = state.camR ? pulse : 0;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+  cssRenderer.render(scene, camera);
+  renderCameraFeeds();
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  cssRenderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+setupCameraFeeds();
+init();
+</script>
+</body>
+</html>
